@@ -5,9 +5,9 @@ Squishy pixel pet backyard sandbox + slingshot block-knockdown game, built to pl
 ## Features
 
 - **Park mode (Sandbox)**
-  - Up to 8 squishy (spring squash-and-stretch) pixel pets live in one yard with a trampoline, cozy bed, and cardboard box.
+  - Multiple squishy (spring squash-and-stretch) pixel pets live in one yard with a trampoline, cozy bed, and cardboard box, saved locally (localStorage + IndexedDB for `.pawpal.json` packs).
   - Four tools: **Hand** (stroke for hearts, tap to poke, drag & fling), **Treat**, **Ball**, and **Laser**.
-  - Four atmosphere cycles: **Day**, **Sunset**, **Night** (fireflies + dark HUD), and **Rain**.
+  - **Auto** time-of-day atmosphere (follows your local clock across Day, Sunset, and Night) plus manual overrides including **Rain**.
 - **Slingshot mode**
   - One-click switch in the same yard, with responsive scaling for desktop and mobile.
   - Pull back to aim with a parabolic trajectory preview and flight trail breadcrumbs across 6 hand-crafted levels plus endless generated towers (`wood`, `glass`, `stone`, `spring` blocks).

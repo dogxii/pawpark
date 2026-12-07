@@ -3,6 +3,7 @@ import {
 	ChevronLeft,
 	ChevronRight,
 	Circle,
+	Clock,
 	CloudRain,
 	Cookie,
 	Hand,
@@ -18,18 +19,20 @@ import {
 	VolumeX,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { Weather } from "@/game/scene";
 import { isSoundOn, setSoundOn, subscribeSound } from "@/game/sound";
+import type { WeatherMode } from "@/game/storage";
 import { type GameMode, type ParkTool, ParkWorld } from "@/game/world";
 import { ABILITY_INFO, parsePawPalInput } from "@/pets/catalog";
 import { PetThumb } from "@/pets/sprite";
 import { setLang, useLang, useT } from "@/ui/i18n";
 import { PetDrawer } from "@/ui/pet-drawer";
 
-const WEATHERS: Weather[] = ["day", "sunset", "night", "rain"];
+const WEATHER_MODES: WeatherMode[] = ["auto", "day", "sunset", "night", "rain"];
 
-function WeatherIcon({ weather }: { weather: Weather }) {
-	switch (weather) {
+function WeatherIcon({ mode }: { mode: WeatherMode }) {
+	switch (mode) {
+		case "auto":
+			return <Clock className="h-4 w-4" />;
 		case "day":
 			return <Sun className="h-4 w-4" />;
 		case "sunset":
@@ -156,7 +159,8 @@ export function App() {
 
 	const activePet = snap.pets.find((p) => p.id === snap.slingshotPetId) ?? snap.pets[0];
 	const activeAbility = activePet ? ABILITY_INFO[activePet.ability] : null;
-	const weatherLabels: Record<Weather, string> = {
+	const weatherLabels: Record<WeatherMode, string> = {
+		auto: t("weatherAuto"),
 		day: t("weatherDay"),
 		sunset: t("weatherSunset"),
 		night: t("weatherNight"),
@@ -164,8 +168,8 @@ export function App() {
 	};
 
 	function cycleWeather() {
-		const idx = WEATHERS.indexOf(snap.weather);
-		world.setWeather(WEATHERS[(idx + 1) % WEATHERS.length]);
+		const idx = WEATHER_MODES.indexOf(snap.weatherMode);
+		world.setWeather(WEATHER_MODES[(idx + 1) % WEATHER_MODES.length]);
 	}
 
 	const pillClass =
@@ -258,11 +262,11 @@ export function App() {
 						variant="ghost"
 						size="sm"
 						onClick={cycleWeather}
-						title={weatherLabels[snap.weather]}
+						title={weatherLabels[snap.weatherMode]}
 						className="h-7 gap-1 px-2 text-xs"
 					>
-						<WeatherIcon weather={snap.weather} />
-						<span className="hidden sm:inline">{weatherLabels[snap.weather]}</span>
+						<WeatherIcon mode={snap.weatherMode} />
+						<span className="hidden sm:inline">{weatherLabels[snap.weatherMode]}</span>
 					</Button>
 					<Button
 						type="button"

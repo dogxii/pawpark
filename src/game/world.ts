@@ -29,6 +29,13 @@ import {
 	type Weather,
 } from "./scene";
 import { playSfx } from "./sound";
+import {
+	loadYardAsync,
+	loadYardSync,
+	saveYardPets,
+	type WeatherMode,
+	weatherFromClock,
+} from "./storage";
 
 export type GameMode = "park" | "slingshot";
 export type ParkTool = "hand" | "treat" | "ball" | "laser";
@@ -100,6 +107,7 @@ interface StarTarget {
 export interface WorldSnapshot {
 	mode: GameMode;
 	weather: Weather;
+	weatherMode: WeatherMode;
 	tool: ParkTool;
 	pets: { id: string; config: PetConfig; ability: Ability }[];
 	slingshotPetId: string;
@@ -117,13 +125,14 @@ export interface WorldSnapshot {
 	hasInteracted: boolean;
 }
 
-const MAX_PETS = 8;
-const MAX_PULL = 116;
-const LAUNCH_POWER = 8.4;
+const MAX_PETS = 48;
+const MAX_PULL = 132;
+const LAUNCH_POWER = 10.6;
+const PROJECTILE_GRAVITY = 980;
+const GRAB_RADIUS = 96;
 const MIN_WORLD_W = 780;
 const STORE_WEATHER = "pawpark-weather";
 const STORE_PROGRESS = "pawpark-progress";
-const STORE_YARD = "pawpark-yard";
 
 const STARTER_IDS = ["shiba", "blue-hammy", "ginger"] as const;
 
@@ -145,7 +154,10 @@ export class ParkWorld {
 	private hasPulled = false;
 
 	private mode: GameMode = "park";
-	private weather: Weather = "day";
+	private weatherMode: WeatherMode = "auto";
+	private weather: Weather = weatherFromClock();
+	private clockTimer = 0;
+	private yardDirty = false;
 	private tool: ParkTool = "hand";
 
 	private pets: ParkPet[] = [];
@@ -229,7 +241,10 @@ export class ParkWorld {
 		if (typeof localStorage === "undefined") return;
 		try {
 			const w = localStorage.getItem(STORE_WEATHER);
-			if (w === "day" || w === "sunset" || w === "night" || w === "rain") this.weather = w;
+			if (w === "auto" || w === "day" || w === "sunset" || w === "night" || w === "rain") {
+				this.weatherMode = w;
+			}
+			this.weather = this.weatherMode === "auto" ? weatherFromClock() : this.weatherMode;
 			const prog = JSON.parse(localStorage.getItem(STORE_PROGRESS) ?? "null");
 			if (prog && typeof prog === "object") {
 				if (typeof prog.bestScore === "number" && Number.isFinite(prog.bestScore)) {
@@ -239,24 +254,18 @@ export class ParkWorld {
 					this.maxLevel = Math.max(1, Math.round(prog.maxLevel));
 				}
 			}
-			const savedYard = JSON.parse(localStorage.getItem(STORE_YARD) ?? "null");
-			if (Array.isArray(savedYard) && savedYard.length > 0) {
+			const savedYard = loadYardSync();
+			if (savedYard) {
 				for (const item of savedYard.slice(0, MAX_PETS)) {
-					if (item && typeof item === "object" && typeof item.species === "string") {
-						this.pets.push(this.createPet(item as PetConfig, 220 + this.pets.length * 110));
-					}
+					this.pets.push(this.createPet(item, 180 + (this.pets.length % 7) * 96));
 				}
 			}
 		} catch {}
 	}
 
 	private saveYard() {
-		if (typeof localStorage === "undefined") return;
-		try {
-			localStorage.setItem(STORE_YARD, JSON.stringify(this.pets.map((p) => p.config)));
-		} catch {
-			// Large base64 `.pawpal.json` packs can exceed localStorage quota; skip gracefully.
-		}
+		this.yardDirty = true;
+		saveYardPets(this.pets.map((p) => p.config));
 	}
 
 	private saveProgress() {
@@ -309,6 +318,7 @@ export class ParkWorld {
 		return {
 			mode: this.mode,
 			weather: this.weather,
+			weatherMode: this.weatherMode,
 			tool: this.tool,
 			pets: this.pets.map((p) => ({ id: p.id, config: p.config, ability: p.ability })),
 			slingshotPetId: this.slingshotPetId,
@@ -349,12 +359,36 @@ export class ParkWorld {
 		window.addEventListener("pointermove", this.onPointerMove);
 		window.addEventListener("pointerup", this.onPointerUp);
 		window.addEventListener("pointercancel", this.onPointerUp);
+
+		// Hydrate full yard from IndexedDB (preserves large `.pawpal.json` packs across refreshes)
+		void loadYardAsync().then((saved) => {
+			if (!saved || saved.length === 0 || this.yardDirty || !this.canvas) return;
+			this.pets = saved.slice(0, MAX_PETS).map((cfg, i) => {
+				const x = Math.min(this.width - 56, Math.max(56, 120 + (i % 8) * 92));
+				return this.createPet(cfg, x);
+			});
+			this.slingshotPetId = this.pets[0]?.id ?? "";
+			if (this.mode === "slingshot" && !this.projectile?.flying) this.reloadProjectile();
+			this.emit();
+		});
+
+		// Refresh sky automatically every 30s when in "auto" time-of-day mode
+		this.clockTimer = window.setInterval(() => {
+			if (this.weatherMode !== "auto") return;
+			const next = weatherFromClock();
+			if (next !== this.weather) {
+				this.weather = next;
+				this.emit();
+			}
+		}, 30_000);
+
 		this.lastT = performance.now();
 		this.loop(this.lastT);
 	}
 
 	destroy() {
 		cancelAnimationFrame(this.raf);
+		clearInterval(this.clockTimer);
 		window.removeEventListener("resize", this.resize);
 		this.canvas?.removeEventListener("pointerdown", this.onPointerDown);
 		window.removeEventListener("pointermove", this.onPointerMove);
@@ -383,9 +417,10 @@ export class ParkWorld {
 		this.bed.x = Math.round(Math.max(84, this.width * 0.16));
 		this.trampoline.x = Math.round(this.width * 0.48);
 		this.box.x = Math.round(Math.min(this.width - 84, this.width * 0.78));
+		const span = this.slingshotSpan();
 		this.slingAnchor = {
-			x: Math.round(Math.max(116, Math.min(220, this.width * 0.2))),
-			y: this.groundY - 94,
+			x: Math.round(Math.max(140, (this.width - span) * 0.42)),
+			y: this.groundY - 122,
 		};
 		if (!this.pulling) this.pullPos = { ...this.slingAnchor };
 
@@ -422,10 +457,16 @@ export class ParkWorld {
 		this.emit();
 	}
 
-	setWeather(weather: Weather) {
-		this.weather = weather;
+	private slingshotSpan() {
+		// Consistent playable distance between slingshot and tower on phones, laptops, and ultrawides
+		return Math.min(600, Math.max(400, Math.round(this.width * 0.48)));
+	}
+
+	setWeather(mode: WeatherMode) {
+		this.weatherMode = mode;
+		this.weather = mode === "auto" ? weatherFromClock() : mode;
 		try {
-			localStorage.setItem(STORE_WEATHER, weather);
+			localStorage.setItem(STORE_WEATHER, mode);
 		} catch {}
 		this.emit();
 	}
@@ -496,7 +537,7 @@ export class ParkWorld {
 		this.levelState = "playing";
 		this.flightTrail = [];
 		const towerX = Math.round(
-			Math.min(this.width - 132, Math.max(this.slingAnchor.x + 260, this.width * 0.7)),
+			Math.min(this.width - 132, this.slingAnchor.x + this.slingshotSpan()),
 		);
 		this.blocks = spawnLevelBlocks(this.levelDef.blocks, towerX, this.groundY);
 		this.stars = this.levelDef.stars.map((s) => ({
@@ -607,7 +648,7 @@ export class ParkWorld {
 			if (
 				this.projectile &&
 				!this.projectile.flying &&
-				Math.hypot(pos.x - this.pullPos.x, pos.y - this.pullPos.y) < 76
+				Math.hypot(pos.x - this.pullPos.x, pos.y - this.pullPos.y) < GRAB_RADIUS
 			) {
 				this.pulling = true;
 				this.hasPulled = true;
@@ -690,7 +731,7 @@ export class ParkWorld {
 				this.levelState === "playing" &&
 				this.projectile &&
 				!this.projectile.flying &&
-				Math.hypot(pos.x - this.pullPos.x, pos.y - this.pullPos.y) < 76
+				Math.hypot(pos.x - this.pullPos.x, pos.y - this.pullPos.y) < GRAB_RADIUS
 			) {
 				this.setCursor("grab");
 			} else {
@@ -823,7 +864,10 @@ export class ParkWorld {
 			dx = (dx / dist) * MAX_PULL;
 			dy = (dy / dist) * MAX_PULL;
 		}
-		this.pullPos = { x: this.slingAnchor.x + dx, y: this.slingAnchor.y + dy };
+		// Keep pouch clear of the ground so steep upward pulls never clip the grass on frame 1
+		const maxY = this.groundY - this.projectile.r - 6;
+		const nextY = Math.min(maxY, this.slingAnchor.y + dy);
+		this.pullPos = { x: this.slingAnchor.x + dx, y: nextY };
 		this.projectile.x = this.pullPos.x;
 		this.projectile.y = this.pullPos.y;
 		// Stretch pet slightly along pull tension
@@ -1288,7 +1332,7 @@ export class ParkWorld {
 		if (p) {
 			stepSpring(p.spring, dt);
 			if (p.flying) {
-				p.vy += GRAVITY * dt;
+				p.vy += PROJECTILE_GRAVITY * dt;
 				p.x += p.vx * dt;
 				p.y += p.vy * dt;
 				p.rot += p.vrot * dt;
@@ -1300,8 +1344,8 @@ export class ParkWorld {
 					this.flightTrail.push({ x: p.x, y: p.y });
 				}
 
-				// Ground bounce
-				if (p.y + p.r > this.groundY) {
+				// Ground bounce (only when descending so steep upward launches never clip the ground)
+				if (p.y + p.r > this.groundY && p.vy >= 0) {
 					p.y = this.groundY - p.r;
 					const impact = Math.abs(p.vy);
 					p.vy = -impact * (0.48 + p.bounceBonus * 0.4);
@@ -1601,7 +1645,7 @@ export class ParkWorld {
 					this.pullPos.y,
 					dx * LAUNCH_POWER,
 					dy * LAUNCH_POWER,
-					GRAVITY,
+					PROJECTILE_GRAVITY,
 				);
 			}
 		}

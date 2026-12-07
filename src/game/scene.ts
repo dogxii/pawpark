@@ -284,7 +284,7 @@ export function drawSlingshotBack(
 	ctx.fillRect(anchor.x - 5, anchor.y + 14, 10, groundY - anchor.y - 14);
 	ctx.fillRect(anchor.x - 13, anchor.y - 6, 8, 24);
 	// Back elastic band
-	const stretch = Math.min(1, Math.hypot(anchor.x - pouch.x, anchor.y - pouch.y) / 116);
+	const stretch = Math.min(1, Math.hypot(anchor.x - pouch.x, anchor.y - pouch.y) / 132);
 	ctx.strokeStyle = "#4b2e19";
 	ctx.lineWidth = Math.max(3, 5.5 - stretch * 1.8);
 	ctx.lineCap = "round";
@@ -303,7 +303,7 @@ export function drawSlingshotFront(
 	anchor: { x: number; y: number },
 	pouch: { x: number; y: number },
 ) {
-	const stretch = Math.min(1, Math.hypot(anchor.x - pouch.x, anchor.y - pouch.y) / 116);
+	const stretch = Math.min(1, Math.hypot(anchor.x - pouch.x, anchor.y - pouch.y) / 132);
 	ctx.strokeStyle = "#6e4323";
 	ctx.lineWidth = Math.max(3, 5.5 - stretch * 1.8);
 	ctx.lineCap = "round";
@@ -344,13 +344,19 @@ export function drawFlightTrail(
 	for (let i = 0; i < trail.length; i++) {
 		const pt = trail[i];
 		const ratio = (i + 1) / trail.length;
-		const r = 2 + ratio * 2;
-		ctx.fillStyle = `rgba(255, 255, 255, ${(0.22 + ratio * 0.42).toFixed(2)})`;
-		ctx.fillRect(Math.round(pt.x - r), Math.round(pt.y - r), Math.round(r * 2), Math.round(r * 2));
+		const r = 2.2 + ratio * 2;
+		ctx.fillStyle = `rgba(17, 24, 39, ${(0.18 + ratio * 0.24).toFixed(2)})`;
+		ctx.beginPath();
+		ctx.arc(pt.x, pt.y, r + 1.2, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.fillStyle = `rgba(255, 255, 255, ${(0.45 + ratio * 0.45).toFixed(2)})`;
+		ctx.beginPath();
+		ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+		ctx.fill();
 	}
 }
 
-/** Draw dotted launch trajectory preview. */
+/** Draw high-contrast dotted launch trajectory preview (readable on day, sunset, night, and rain). */
 export function drawTrajectory(
 	ctx: CanvasRenderingContext2D,
 	x0: number,
@@ -359,14 +365,23 @@ export function drawTrajectory(
 	vy: number,
 	gravity: number,
 ) {
-	for (let i = 1; i <= 14; i++) {
-		const t = i * 0.055;
+	const steps = 20;
+	for (let i = 1; i <= steps; i++) {
+		const t = i * 0.048;
 		const px = x0 + vx * t;
 		const py = y0 + vy * t + 0.5 * gravity * t * t;
-		const alpha = Math.max(0.15, 0.85 - i * 0.05);
-		const r = Math.max(2, 4.2 - i * 0.14);
-		ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(2)})`;
-		ctx.fillRect(Math.round(px - r), Math.round(py - r), Math.round(r * 2), Math.round(r * 2));
+		const alpha = Math.max(0.28, 0.96 - i * 0.035);
+		const r = Math.max(2.6, 5.2 - i * 0.13);
+		// Subtle dark halo so dots stay crisp on bright daytime skies
+		ctx.fillStyle = `rgba(17, 24, 39, ${(alpha * 0.52).toFixed(2)})`;
+		ctx.beginPath();
+		ctx.arc(px, py, r + 1.6, 0, Math.PI * 2);
+		ctx.fill();
+		// Bright warm-white core
+		ctx.fillStyle = `rgba(255, 252, 235, ${alpha.toFixed(2)})`;
+		ctx.beginPath();
+		ctx.arc(px, py, r, 0, Math.PI * 2);
+		ctx.fill();
 	}
 }
 

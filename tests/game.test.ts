@@ -8,6 +8,7 @@ import {
 	stepBlocks,
 	stepSpring,
 } from "../src/game/physics";
+import { weatherFromClock } from "../src/game/storage";
 import { ABILITY_INFO, abilityForPet, PET_CATALOG, parsePawPalInput } from "../src/pets/catalog";
 import { DEFAULT_CONFIG, encodeConfig, PRESETS } from "../src/pets/model";
 
@@ -115,5 +116,14 @@ describe("Slingshot physics & levels", () => {
 			expect(hit).not.toBeNull();
 			expect(glass.broken).toBe(true);
 		}
+	});
+});
+
+describe("Auto time-of-day weather", () => {
+	it("maps morning/afternoon to day, dusk to sunset, and late evening to night", () => {
+		expect(weatherFromClock(new Date(2026, 5, 1, 10, 0))).toBe("day");
+		expect(weatherFromClock(new Date(2026, 5, 1, 17, 45))).toBe("sunset");
+		expect(weatherFromClock(new Date(2026, 5, 1, 21, 0))).toBe("night");
+		expect(weatherFromClock(new Date(2026, 5, 1, 4, 30))).toBe("night");
 	});
 });
