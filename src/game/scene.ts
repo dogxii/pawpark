@@ -272,7 +272,7 @@ export function drawBoxFront(
 	ctx.fillRect(cx + Math.floor(cw / 2) - 4, groundY - ch + 14, 8, 10);
 }
 
-/** Draw slingshot back fork + back rubber band. */
+/** Draw slingshot back fork + back rubber band + leather pouch. */
 export function drawSlingshotBack(
 	ctx: CanvasRenderingContext2D,
 	anchor: { x: number; y: number },
@@ -284,13 +284,17 @@ export function drawSlingshotBack(
 	ctx.fillRect(anchor.x - 5, anchor.y + 14, 10, groundY - anchor.y - 14);
 	ctx.fillRect(anchor.x - 13, anchor.y - 6, 8, 24);
 	// Back elastic band
+	const stretch = Math.min(1, Math.hypot(anchor.x - pouch.x, anchor.y - pouch.y) / 116);
 	ctx.strokeStyle = "#4b2e19";
-	ctx.lineWidth = 5;
+	ctx.lineWidth = Math.max(3, 5.5 - stretch * 1.8);
 	ctx.lineCap = "round";
 	ctx.beginPath();
 	ctx.moveTo(anchor.x - 9, anchor.y);
 	ctx.lineTo(pouch.x, pouch.y);
 	ctx.stroke();
+	// Small leather pouch behind pet
+	ctx.fillStyle = "#5c381c";
+	ctx.fillRect(Math.round(pouch.x - 8), Math.round(pouch.y - 5), 16, 10);
 }
 
 /** Draw slingshot front fork + front rubber band (drawn over the pet in the pouch). */
@@ -299,8 +303,9 @@ export function drawSlingshotFront(
 	anchor: { x: number; y: number },
 	pouch: { x: number; y: number },
 ) {
+	const stretch = Math.min(1, Math.hypot(anchor.x - pouch.x, anchor.y - pouch.y) / 116);
 	ctx.strokeStyle = "#6e4323";
-	ctx.lineWidth = 5;
+	ctx.lineWidth = Math.max(3, 5.5 - stretch * 1.8);
 	ctx.lineCap = "round";
 	ctx.beginPath();
 	ctx.moveTo(anchor.x + 9, anchor.y);
@@ -311,6 +316,38 @@ export function drawSlingshotFront(
 	ctx.fillRect(anchor.x + 5, anchor.y - 6, 8, 24);
 	ctx.fillStyle = "#ba804d";
 	ctx.fillRect(anchor.x + 6, anchor.y - 6, 3, 20);
+}
+
+/** Draw a gentle pulsing grab cue around the slingshot before the player's first pull. */
+export function drawSlingshotHint(
+	ctx: CanvasRenderingContext2D,
+	anchor: { x: number; y: number },
+	time: number,
+) {
+	const pulse = 0.5 + 0.5 * Math.sin(time * 4.5);
+	const r = 34 + pulse * 6;
+	ctx.save();
+	ctx.strokeStyle = `rgba(255, 255, 255, ${(0.35 + pulse * 0.35).toFixed(2)})`;
+	ctx.lineWidth = 2.5;
+	ctx.setLineDash([6, 6]);
+	ctx.beginPath();
+	ctx.arc(anchor.x, anchor.y, r, 0, Math.PI * 2);
+	ctx.stroke();
+	ctx.restore();
+}
+
+/** Draw breadcrumb trail dots left behind by the launched pet. */
+export function drawFlightTrail(
+	ctx: CanvasRenderingContext2D,
+	trail: readonly { x: number; y: number }[],
+) {
+	for (let i = 0; i < trail.length; i++) {
+		const pt = trail[i];
+		const ratio = (i + 1) / trail.length;
+		const r = 2 + ratio * 2;
+		ctx.fillStyle = `rgba(255, 255, 255, ${(0.22 + ratio * 0.42).toFixed(2)})`;
+		ctx.fillRect(Math.round(pt.x - r), Math.round(pt.y - r), Math.round(r * 2), Math.round(r * 2));
+	}
 }
 
 /** Draw dotted launch trajectory preview. */

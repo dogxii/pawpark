@@ -2,6 +2,22 @@
 	"name": "pawpark",
 	"private": true,
 	"version": "0.1.0",
+	"description": "Squishy pixel pet backyard sandbox & slingshot block-knockdown game compatible with PawPal pets.",
+	"license": "MIT",
+	"author": "Dogxi",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/dogxii/pawpark.git"
+	},
+	"keywords": [
+		"pixel-art",
+		"pet",
+		"sandbox",
+		"slingshot",
+		"canvas",
+		"pawpal",
+		"react"
+	],
 	"type": "module",
 	"scripts": {
 		"dev": "vite",

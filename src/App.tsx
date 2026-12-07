@@ -1,5 +1,7 @@
 import { Button, SegmentedControl, Toaster, toast } from "@pawkit/ui";
 import {
+	ChevronLeft,
+	ChevronRight,
 	Circle,
 	CloudRain,
 	Cookie,
@@ -55,24 +57,51 @@ export function App() {
 		world.setLang(lang);
 	}, [world, lang]);
 
+	// Keep PawKit UI surface theme aligned with yard night/day atmosphere
+	useEffect(() => {
+		document.documentElement.classList.toggle("dark", snap.weather === "night");
+	}, [snap.weather]);
+
 	useEffect(() => {
 		const canvas = canvasRef.current;
 		if (!canvas) return;
 		world.mount(canvas);
+
+		// Deep-link support: `?p=<PawPalCode>` drops that pet into the yard, `?mode=slingshot` switches mode.
+		const params = new URLSearchParams(window.location.search);
+		const p = params.get("p");
+		if (p) {
+			const parsed = parsePawPalInput(p);
+			if (parsed) {
+				world.addPet(parsed, true);
+			}
+		}
+		if (params.get("mode") === "slingshot") {
+			world.setMode("slingshot");
+		}
 		return () => world.destroy();
 	}, [world]);
 
-	// Keyboard shortcuts: Space for mid-air ability, R to restart slingshot level
+	// Keyboard shortcuts: Space for mid-air ability, Enter/Space on result card, R to restart
 	useEffect(() => {
 		function onKeyDown(e: KeyboardEvent) {
 			if (drawerOpen) return;
 			const tag = (e.target as HTMLElement | null)?.tagName;
 			if (tag === "INPUT" || tag === "TEXTAREA") return;
+			const cur = world.getSnapshot();
+			if (cur.mode === "slingshot" && cur.levelState !== "playing") {
+				if (e.code === "Enter" || e.code === "Space") {
+					e.preventDefault();
+					if (cur.levelState === "won") world.nextLevel();
+					else world.restartLevel();
+				}
+				return;
+			}
 			if (e.code === "Space") {
 				e.preventDefault();
 				world.activateAbility();
 			} else if (e.key === "r" || e.key === "R") {
-				if (world.getSnapshot().mode === "slingshot") world.restartLevel();
+				if (cur.mode === "slingshot") world.restartLevel();
 			}
 		}
 		window.addEventListener("keydown", onKeyDown);
@@ -140,21 +169,17 @@ export function App() {
 	}
 
 	const pillClass =
-		"pointer-events-auto flex items-center gap-1.5 rounded-2xl border border-black/8 bg-white/84 px-2 py-1.5 shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-zinc-900/82";
+		"pointer-events-auto flex items-center gap-1.5 rounded-2xl border border-hairline bg-surface/84 px-2 py-1.5 text-fg shadow-card backdrop-blur-md";
 
 	return (
 		<div className="relative h-full w-full overflow-hidden bg-sky-100 select-none">
-			<canvas
-				ref={canvasRef}
-				className="block h-full w-full touch-none"
-				style={{ cursor: snap.mode === "park" && snap.tool === "laser" ? "crosshair" : "default" }}
-			/>
+			<canvas ref={canvasRef} className="block h-full w-full touch-none" />
 
 			{/* Floating top bar */}
 			<header className="pointer-events-none fixed inset-x-0 top-3 z-20 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-4">
 				{/* Brand + Mode toggle */}
 				<div className={pillClass}>
-					<span className="flex items-center gap-1.5 pl-1.5 pr-1 text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+					<span className="flex items-center gap-1.5 pl-1.5 pr-1 text-sm font-semibold tracking-tight">
 						<PawPrint className="h-4 w-4 text-amber-500" />
 						<span className="hidden sm:inline">PawPark</span>
 					</span>
@@ -172,20 +197,43 @@ export function App() {
 
 				{/* Slingshot HUD */}
 				{snap.mode === "slingshot" && (
-					<div className={`${pillClass} px-3 text-xs font-medium text-zinc-800 dark:text-zinc-100`}>
+					<div className={`${pillClass} px-2.5 text-xs font-medium`}>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							disabled={snap.level <= 1}
+							onClick={() => world.prevLevel()}
+							title={t("prevLevel")}
+							aria-label={t("prevLevel")}
+							className="h-6 w-6"
+						>
+							<ChevronLeft className="h-3.5 w-3.5" />
+						</Button>
 						<span className="font-semibold">
 							Lv.{snap.level} {snap.levelName[li]}
 						</span>
-						<span className="text-zinc-300 dark:text-zinc-700">|</span>
-						<span className="flex items-center gap-1 text-amber-600 dark:text-amber-400">
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							onClick={() => world.nextLevel()}
+							title={t("nextLevel")}
+							aria-label={t("nextLevel")}
+							className="h-6 w-6"
+						>
+							<ChevronRight className="h-3.5 w-3.5" />
+						</Button>
+						<span className="opacity-25">|</span>
+						<span className="flex items-center gap-1 text-amber-500">
 							<Star className="h-3.5 w-3.5 fill-current" />
 							{snap.totalStars - snap.starsLeft}/{snap.totalStars}
 						</span>
-						<span className="text-zinc-300 dark:text-zinc-700">|</span>
+						<span className="opacity-25">|</span>
 						<span>
 							{t("shots")} {snap.shotsLeft}
 						</span>
-						<span className="hidden text-zinc-300 sm:inline dark:text-zinc-700">|</span>
+						<span className="hidden opacity-25 sm:inline">|</span>
 						<span className="hidden tabular-nums sm:inline">
 							{t("score")} {snap.score}
 						</span>
@@ -241,12 +289,17 @@ export function App() {
 
 			{/* Floating bottom dock */}
 			<div className="pointer-events-none fixed inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 px-3">
+				{snap.mode === "park" && !snap.hasInteracted && (
+					<div className="pointer-events-none rounded-full border border-hairline bg-surface/82 px-3 py-1 text-xs font-medium text-fg-2 shadow-xs backdrop-blur-md">
+						{t("parkHint")}
+					</div>
+				)}
 				{snap.mode === "slingshot" && activeAbility && snap.levelState === "playing" && (
 					<div
 						className={`pointer-events-none rounded-full px-3 py-1 text-xs font-medium shadow-xs backdrop-blur-md transition ${
 							snap.canUseAbility
 								? "bg-amber-500 text-white"
-								: "bg-white/80 text-zinc-700 dark:bg-zinc-900/80 dark:text-zinc-200"
+								: "border border-hairline bg-surface/82 text-fg"
 						}`}
 					>
 						{snap.canUseAbility ? (
@@ -353,19 +406,20 @@ export function App() {
 			{/* Slingshot level result card */}
 			{snap.mode === "slingshot" && snap.levelState !== "playing" && (
 				<div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center p-4">
-					<div className="pointer-events-auto w-full max-w-xs rounded-2xl border border-black/10 bg-white/92 p-5 text-center shadow-lg backdrop-blur-md dark:border-white/10 dark:bg-zinc-900/92">
-						<div className="mx-auto mb-2 flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400">
+					<div className="pointer-events-auto w-full max-w-xs rounded-2xl border border-hairline bg-surface/94 p-5 text-center shadow-float backdrop-blur-md">
+						<div className="mx-auto mb-2 flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-500">
 							{snap.levelState === "won" ? (
 								<Star className="h-5 w-5 fill-current" />
 							) : (
 								<RotateCcw className="h-5 w-5" />
 							)}
 						</div>
-						<h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+						<h2 className="text-base font-semibold text-fg">
 							{snap.levelState === "won" ? t("wonTitle") : t("lostTitle")}
 						</h2>
-						<p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+						<p className="mt-1 text-xs text-fg-2">
 							Lv.{snap.level} {snap.levelName[li]} · {t("score")} {snap.score}
+							{snap.bestScore > 0 ? ` · ${t("best")} ${snap.bestScore}` : ""}
 						</p>
 						<div className="mt-4 flex justify-center gap-2">
 							<Button
@@ -389,7 +443,7 @@ export function App() {
 			{/* Global drag-and-drop overlay for `.pawpal.json` */}
 			{draggingFile && (
 				<div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-black/25 backdrop-blur-xs">
-					<div className="rounded-2xl border border-white/40 bg-white/92 px-6 py-4 text-sm font-medium text-zinc-900 shadow-lg dark:bg-zinc-900/92 dark:text-zinc-100">
+					<div className="rounded-2xl border border-hairline bg-surface/94 px-6 py-4 text-sm font-medium text-fg shadow-float">
 						{t("dropOverlay")}
 					</div>
 				</div>
@@ -402,6 +456,7 @@ export function App() {
 				onAddPet={(c, sel) => world.addPet(c, sel)}
 				onRemovePet={(id) => world.removePet(id)}
 				onSelectSlingshot={(id) => world.selectSlingshotPet(id)}
+				onResetYard={() => world.resetYard()}
 			/>
 
 			<Toaster />

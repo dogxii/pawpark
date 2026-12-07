@@ -18,8 +18,10 @@ import {
 	drawBackdrop,
 	drawBlock,
 	drawBoxFront,
+	drawFlightTrail,
 	drawSlingshotBack,
 	drawSlingshotFront,
+	drawSlingshotHint,
 	drawStar,
 	drawTrajectory,
 	drawWeatherFx,
@@ -102,19 +104,28 @@ export interface WorldSnapshot {
 	pets: { id: string; config: PetConfig; ability: Ability }[];
 	slingshotPetId: string;
 	level: number;
+	maxLevel: number;
 	levelName: [string, string];
 	shotsLeft: number;
 	starsLeft: number;
 	totalStars: number;
 	levelState: "playing" | "won" | "lost";
 	score: number;
+	bestScore: number;
 	canUseAbility: boolean;
 	abilityUsed: boolean;
+	hasInteracted: boolean;
 }
 
 const MAX_PETS = 8;
 const MAX_PULL = 116;
 const LAUNCH_POWER = 8.4;
+const MIN_WORLD_W = 780;
+const STORE_WEATHER = "pawpark-weather";
+const STORE_PROGRESS = "pawpark-progress";
+const STORE_YARD = "pawpark-yard";
+
+const STARTER_IDS = ["shiba", "blue-hammy", "ginger"] as const;
 
 let uid = 1;
 const nextId = () => `p${uid++}`;
@@ -127,8 +138,11 @@ export class ParkWorld {
 	private time = 0;
 	private width = 960;
 	private height = 600;
+	private viewScale = 1;
 	private groundY = 500;
 	private lang: "zh" | "en" = "zh";
+	private hasInteracted = false;
+	private hasPulled = false;
 
 	private mode: GameMode = "park";
 	private weather: Weather = "day";
@@ -159,15 +173,19 @@ export class ParkWorld {
 	// Slingshot mode state
 	private slingshotPetId = "";
 	private level = 1;
+	private maxLevel = 1;
 	private levelDef: LevelDef = getLevel(1);
 	private shotsLeft = 4;
 	private score = 0;
+	private bestScore = 0;
 	private levelState: "playing" | "won" | "lost" = "playing";
 	private blocks: BlockBody[] = [];
 	private stars: StarTarget[] = [];
 	private slingAnchor = { x: 180, y: 390 };
 	private pulling = false;
 	private pullPos = { x: 180, y: 390 };
+	private flightTrail: { x: number; y: number }[] = [];
+	private trailAccum = 0;
 	private projectile: {
 		pet: ParkPet;
 		x: number;
@@ -191,13 +209,64 @@ export class ParkWorld {
 	private snapshot: WorldSnapshot;
 
 	constructor() {
-		// Start with 3 lively companions: Shiba, Blue Hammy, Ginger Cat!
-		for (const id of ["shiba", "blue-hammy", "ginger"]) {
-			const preset = PET_CATALOG.find((p) => p.id === id);
-			if (preset) this.pets.push(this.createPet(preset.config, 260 + this.pets.length * 160));
+		this.restoreState();
+		if (this.pets.length === 0) {
+			this.seedStarterPets();
 		}
 		this.slingshotPetId = this.pets[0]?.id ?? "";
 		this.snapshot = this.buildSnapshot();
+	}
+
+	private seedStarterPets() {
+		this.pets = [];
+		for (const id of STARTER_IDS) {
+			const preset = PET_CATALOG.find((p) => p.id === id);
+			if (preset) this.pets.push(this.createPet(preset.config, 260 + this.pets.length * 160));
+		}
+	}
+
+	private restoreState() {
+		if (typeof localStorage === "undefined") return;
+		try {
+			const w = localStorage.getItem(STORE_WEATHER);
+			if (w === "day" || w === "sunset" || w === "night" || w === "rain") this.weather = w;
+			const prog = JSON.parse(localStorage.getItem(STORE_PROGRESS) ?? "null");
+			if (prog && typeof prog === "object") {
+				if (typeof prog.bestScore === "number" && Number.isFinite(prog.bestScore)) {
+					this.bestScore = Math.max(0, Math.round(prog.bestScore));
+				}
+				if (typeof prog.maxLevel === "number" && Number.isFinite(prog.maxLevel)) {
+					this.maxLevel = Math.max(1, Math.round(prog.maxLevel));
+				}
+			}
+			const savedYard = JSON.parse(localStorage.getItem(STORE_YARD) ?? "null");
+			if (Array.isArray(savedYard) && savedYard.length > 0) {
+				for (const item of savedYard.slice(0, MAX_PETS)) {
+					if (item && typeof item === "object" && typeof item.species === "string") {
+						this.pets.push(this.createPet(item as PetConfig, 220 + this.pets.length * 110));
+					}
+				}
+			}
+		} catch {}
+	}
+
+	private saveYard() {
+		if (typeof localStorage === "undefined") return;
+		try {
+			localStorage.setItem(STORE_YARD, JSON.stringify(this.pets.map((p) => p.config)));
+		} catch {
+			// Large base64 `.pawpal.json` packs can exceed localStorage quota; skip gracefully.
+		}
+	}
+
+	private saveProgress() {
+		if (typeof localStorage === "undefined") return;
+		try {
+			localStorage.setItem(
+				STORE_PROGRESS,
+				JSON.stringify({ bestScore: this.bestScore, maxLevel: this.maxLevel }),
+			);
+		} catch {}
 	}
 
 	private createPet(config: PetConfig, x: number): ParkPet {
@@ -244,14 +313,17 @@ export class ParkWorld {
 			pets: this.pets.map((p) => ({ id: p.id, config: p.config, ability: p.ability })),
 			slingshotPetId: this.slingshotPetId,
 			level: this.level,
+			maxLevel: this.maxLevel,
 			levelName: this.levelDef.name,
 			shotsLeft: this.shotsLeft,
 			starsLeft,
 			totalStars: this.stars.length,
 			levelState: this.levelState,
 			score: this.score,
+			bestScore: this.bestScore,
 			canUseAbility: Boolean(this.projectile?.flying && !this.projectile.abilityUsed),
 			abilityUsed: Boolean(this.projectile?.abilityUsed),
+			hasInteracted: this.hasInteracted,
 		};
 	}
 
@@ -295,11 +367,16 @@ export class ParkWorld {
 	private resize = () => {
 		if (!this.canvas) return;
 		const dpr = Math.min(2, window.devicePixelRatio || 1);
-		this.width = window.innerWidth;
-		this.height = window.innerHeight;
-		this.canvas.width = Math.round(this.width * dpr);
-		this.canvas.height = Math.round(this.height * dpr);
-		this.ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+		const vw = window.innerWidth;
+		const vh = window.innerHeight;
+		// Keep a comfortable logical world width on phones so slingshot + tall towers never clip.
+		this.viewScale = vw < MIN_WORLD_W ? vw / MIN_WORLD_W : 1;
+		this.width = vw / this.viewScale;
+		this.height = vh / this.viewScale;
+		this.canvas.width = Math.round(vw * dpr);
+		this.canvas.height = Math.round(vh * dpr);
+		const totalScale = dpr * this.viewScale;
+		this.ctx?.setTransform(totalScale, 0, 0, totalScale, 0, 0);
 
 		const prevGround = this.groundY;
 		this.groundY = Math.round(this.height - Math.max(96, this.height * 0.18));
@@ -307,7 +384,7 @@ export class ParkWorld {
 		this.trampoline.x = Math.round(this.width * 0.48);
 		this.box.x = Math.round(Math.min(this.width - 84, this.width * 0.78));
 		this.slingAnchor = {
-			x: Math.round(Math.max(100, Math.min(220, this.width * 0.2))),
+			x: Math.round(Math.max(116, Math.min(220, this.width * 0.2))),
 			y: this.groundY - 94,
 		};
 		if (!this.pulling) this.pullPos = { ...this.slingAnchor };
@@ -347,12 +424,16 @@ export class ParkWorld {
 
 	setWeather(weather: Weather) {
 		this.weather = weather;
+		try {
+			localStorage.setItem(STORE_WEATHER, weather);
+		} catch {}
 		this.emit();
 	}
 
 	setTool(tool: ParkTool) {
 		this.tool = tool;
 		this.laser.active = false;
+		if (this.canvas) this.canvas.style.cursor = tool === "laser" ? "crosshair" : "default";
 		this.emit();
 	}
 
@@ -372,6 +453,7 @@ export class ParkWorld {
 			this.slingshotPetId = pet.id;
 			if (this.mode === "slingshot" && !this.projectile?.flying) this.reloadProjectile();
 		}
+		this.saveYard();
 		this.burst(x, this.groundY - 80, "#ffe066", 10, "pixel");
 		playSfx("pop");
 		this.emit();
@@ -385,6 +467,17 @@ export class ParkWorld {
 			this.slingshotPetId = this.pets[0].id;
 			if (this.mode === "slingshot" && !this.projectile?.flying) this.reloadProjectile();
 		}
+		this.saveYard();
+		this.emit();
+	}
+
+	resetYard() {
+		this.seedStarterPets();
+		for (const p of this.pets) p.y = this.groundY;
+		this.slingshotPetId = this.pets[0]?.id ?? "";
+		if (this.mode === "slingshot") this.reloadProjectile();
+		this.saveYard();
+		playSfx("pop");
 		this.emit();
 	}
 
@@ -401,7 +494,10 @@ export class ParkWorld {
 		this.levelDef = getLevel(this.level);
 		this.shotsLeft = this.levelDef.shots;
 		this.levelState = "playing";
-		const towerX = Math.round(Math.max(this.slingAnchor.x + 250, this.width * 0.72));
+		this.flightTrail = [];
+		const towerX = Math.round(
+			Math.min(this.width - 132, Math.max(this.slingAnchor.x + 260, this.width * 0.7)),
+		);
 		this.blocks = spawnLevelBlocks(this.levelDef.blocks, towerX, this.groundY);
 		this.stars = this.levelDef.stars.map((s) => ({
 			x: towerX + s.x,
@@ -410,6 +506,10 @@ export class ParkWorld {
 		}));
 		this.reloadProjectile();
 		this.emit();
+	}
+
+	prevLevel() {
+		if (this.level > 1) this.loadLevel(this.level - 1);
 	}
 
 	nextLevel() {
@@ -455,7 +555,21 @@ export class ParkWorld {
 
 	private pt(e: PointerEvent) {
 		const r = this.canvas?.getBoundingClientRect();
-		return r ? { x: e.clientX - r.left, y: e.clientY - r.top } : { x: e.clientX, y: e.clientY };
+		const x = r ? e.clientX - r.left : e.clientX;
+		const y = r ? e.clientY - r.top : e.clientY;
+		return { x: x / this.viewScale, y: y / this.viewScale };
+	}
+
+	private markInteracted() {
+		if (this.hasInteracted) return;
+		this.hasInteracted = true;
+		this.emit();
+	}
+
+	private setCursor(cursor: string) {
+		if (this.canvas && this.canvas.style.cursor !== cursor) {
+			this.canvas.style.cursor = cursor;
+		}
 	}
 
 	private hitPet(x: number, y: number): ParkPet | null {
@@ -471,6 +585,7 @@ export class ParkWorld {
 
 	private onPointerDown = (e: PointerEvent) => {
 		if (e.button !== 0) return;
+		this.markInteracted();
 		const pos = this.pt(e);
 
 		if (this.mode === "slingshot") {
@@ -495,6 +610,8 @@ export class ParkWorld {
 				Math.hypot(pos.x - this.pullPos.x, pos.y - this.pullPos.y) < 76
 			) {
 				this.pulling = true;
+				this.hasPulled = true;
+				this.setCursor("grabbing");
 				this.updatePull(pos.x, pos.y);
 			}
 			return;
@@ -551,6 +668,7 @@ export class ParkWorld {
 				moved: false,
 				trail: [{ x: pos.x, y: pos.y, t: e.timeStamp }],
 			};
+			this.setCursor("grabbing");
 			return;
 		}
 		// Clicking trampoline gives it a fun boing
@@ -566,13 +684,27 @@ export class ParkWorld {
 	private onPointerMove = (e: PointerEvent) => {
 		const pos = this.pt(e);
 		if (this.mode === "slingshot") {
-			if (this.pulling) this.updatePull(pos.x, pos.y);
+			if (this.pulling) {
+				this.updatePull(pos.x, pos.y);
+			} else if (
+				this.levelState === "playing" &&
+				this.projectile &&
+				!this.projectile.flying &&
+				Math.hypot(pos.x - this.pullPos.x, pos.y - this.pullPos.y) < 76
+			) {
+				this.setCursor("grab");
+			} else {
+				this.setCursor("default");
+			}
 			return;
 		}
 
-		if (this.tool === "laser" && this.laser.active) {
-			this.laser.x = pos.x;
-			this.laser.y = Math.min(pos.y, this.groundY);
+		if (this.tool === "laser") {
+			this.setCursor("crosshair");
+			if (this.laser.active) {
+				this.laser.x = pos.x;
+				this.laser.y = Math.min(pos.y, this.groundY);
+			}
 			return;
 		}
 
@@ -591,6 +723,7 @@ export class ParkWorld {
 		// Stroking pets with hand tool floats quiet hearts (eyes stay unchanged!)
 		if (this.tool === "hand" && e.pointerType === "mouse" && !e.buttons) {
 			const hit = this.hitPet(pos.x, pos.y);
+			this.setCursor(hit ? "grab" : "default");
 			if (hit && hit.mood !== "air" && hit.mood !== "drag") {
 				const now = performance.now();
 				const dx = pos.x - hit.strokeLastX;
@@ -611,6 +744,8 @@ export class ParkWorld {
 					}
 				}
 			}
+		} else if (this.tool !== "hand") {
+			this.setCursor("default");
 		}
 	};
 
@@ -618,6 +753,7 @@ export class ParkWorld {
 		if (this.mode === "slingshot") {
 			if (!this.pulling || !this.projectile) return;
 			this.pulling = false;
+			this.setCursor("default");
 			const dx = this.slingAnchor.x - this.pullPos.x;
 			const dy = this.slingAnchor.y - this.pullPos.y;
 			const pull = Math.hypot(dx, dy);
@@ -628,6 +764,8 @@ export class ParkWorld {
 				return;
 			}
 			this.shotsLeft = Math.max(0, this.shotsLeft - 1);
+			this.flightTrail = [{ x: this.projectile.x, y: this.projectile.y }];
+			this.trailAccum = 0;
 			this.projectile.flying = true;
 			this.projectile.vx = dx * LAUNCH_POWER;
 			this.projectile.vy = dy * LAUNCH_POWER;
@@ -647,6 +785,7 @@ export class ParkWorld {
 		if (this.dragPet) {
 			const d = this.dragPet;
 			this.dragPet = null;
+			this.setCursor("default");
 			const pet = d.pet;
 			if (!d.moved) {
 				// Poke!
@@ -1154,6 +1293,13 @@ export class ParkWorld {
 				p.y += p.vy * dt;
 				p.rot += p.vrot * dt;
 
+				// Record subtle breadcrumb dots along the flight arc
+				this.trailAccum += dt;
+				if (this.trailAccum >= 0.045 && this.flightTrail.length < 28) {
+					this.trailAccum = 0;
+					this.flightTrail.push({ x: p.x, y: p.y });
+				}
+
 				// Ground bounce
 				if (p.y + p.r > this.groundY) {
 					p.y = this.groundY - p.r;
@@ -1237,6 +1383,9 @@ export class ParkWorld {
 		if (this.stars.every((st) => st.collected) && this.levelState === "playing") {
 			this.levelState = "won";
 			this.score += this.shotsLeft * 300;
+			if (this.score > this.bestScore) this.bestScore = this.score;
+			if (this.level + 1 > this.maxLevel) this.maxLevel = this.level + 1;
+			this.saveProgress();
 			// Confetti celebration!
 			for (const color of ["#ff6b6b", "#ffd43b", "#69db7c", "#4dabf7", "#da77f2"]) {
 				this.burst(
@@ -1424,6 +1573,22 @@ export class ParkWorld {
 
 		// Back fork + back rubber band
 		drawSlingshotBack(ctx, this.slingAnchor, pouch, this.groundY);
+
+		// Breadcrumb trail from current or previous shot
+		if (this.flightTrail.length > 1) {
+			drawFlightTrail(ctx, this.flightTrail);
+		}
+
+		// Gentle grab cue before first slingshot pull
+		if (
+			!this.hasPulled &&
+			!this.pulling &&
+			this.levelState === "playing" &&
+			this.projectile &&
+			!this.projectile.flying
+		) {
+			drawSlingshotHint(ctx, this.slingAnchor, this.time);
+		}
 
 		// Aim trajectory when pulling
 		if (this.pulling) {

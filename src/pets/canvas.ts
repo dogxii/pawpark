@@ -3,6 +3,17 @@ import { packDisplayHeight, packFrame } from "./pack";
 import type { Pose } from "./sprites";
 
 const packImages = new Map<string, HTMLImageElement>();
+const pathCache = new Map<string, Path2D>();
+
+function getCachedPath(d: string): Path2D {
+	let path = pathCache.get(d);
+	if (!path) {
+		if (pathCache.size > 400) pathCache.clear();
+		path = new Path2D(d);
+		pathCache.set(d, path);
+	}
+	return path;
+}
 
 function getPackImage(src: string): HTMLImageElement | null {
 	let img = packImages.get(src);
@@ -85,7 +96,7 @@ export function drawPetOnCanvas(
 	ctx.scale(px, px);
 	for (const p of r.paths) {
 		ctx.fillStyle = p.fill;
-		ctx.fill(new Path2D(p.d));
+		ctx.fill(getCachedPath(p.d));
 	}
 	ctx.restore();
 }
