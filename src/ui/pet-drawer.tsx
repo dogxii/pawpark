@@ -7,7 +7,7 @@ import {
 	Input,
 	toast,
 } from "@pawkit/ui";
-import { Plus, Upload, X } from "lucide-react";
+import { ExternalLink, Plus, Upload, X } from "lucide-react";
 import { useRef, useState } from "react";
 import type { WorldSnapshot } from "@/game/world";
 import { ABILITY_INFO, PET_CATALOG, parsePawPalInput } from "@/pets/catalog";
@@ -142,7 +142,18 @@ export function PetDrawer({
 				{/* Import from PawPal */}
 				<div className="mt-5 border-t border-hairline pt-4">
 					<div className="flex items-center justify-between gap-2">
-						<h3 className="text-xs font-semibold text-fg">{t("importTitle")}</h3>
+						<div className="flex flex-wrap items-center gap-2">
+							<h3 className="text-xs font-semibold text-fg">{t("importTitle")}</h3>
+							<a
+								href="https://pet.dogxi.me"
+								target="_blank"
+								rel="noopener noreferrer"
+								className="inline-flex items-center gap-0.5 text-[11px] font-medium text-accent hover:underline"
+							>
+								{t("openPawPal")}
+								<ExternalLink className="h-3 w-3" />
+							</a>
+						</div>
 						<Button
 							type="button"
 							variant="secondary"
