@@ -46,6 +46,7 @@ bun run build     # typecheck + production build
 
 PawPark is a static Vite site with no backend or environment variables required.
 
+- **GitHub Pages**: Automatic deployment via [`.github/workflows/pages.yml`](.github/workflows/pages.yml) on push to `main` (`https://dogxii.github.io/pawpark/`).
 - **Vercel**: Import the GitHub repo — `vercel.json` is preconfigured (`bun install` / `bun run build` / `dist`).
 - **Cloudflare Pages**: Connect the GitHub repo with build command `bun run build` and output directory `dist` (`public/_headers` is included).
 
